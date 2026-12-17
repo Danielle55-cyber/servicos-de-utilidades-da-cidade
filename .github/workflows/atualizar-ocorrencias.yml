@@ -5,7 +5,197 @@ on:
     - cron: "*/30 * * * *"
   workflow_dispatch:
 
+permisname: Atualizar Ocorrencias DATA.RIO
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
 permissions:
+  contents: write
+
+jobs:
+  publicar-json:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Instalar cliente BigQuery (quando GCP_SA_KEY existir)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        run: python3 -m pip install --quiet google-cloud-bigquery
+
+      - name: Consultar datario.adm_cor_comando.ocorrencias e gerar site
+        env:
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: |
+          mkdir -p site
+          python3 - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+
+          itens = []
+          erro = None
+          chave_json = os.environ.get("GCP_SA_KEY", "").strip()
+
+          if not chave_json:
+              erro = "Secret GCP_SA_KEY ainda nao configurado para consultar datario.adm_cor_comando.ocorrencias."
+          else:
+              cred_path = "/tmp/gcp_sa_key.json"
+              try:
+                  with open(cred_path, "w", encoding="utf-8") as cred_file:
+                      cred_file.write(chave_json)
+                  os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = cred_path
+
+                  from google.cloud import bigquery
+
+                  client = bigquery.Client()
+                  query = """
+                      SELECT
+                        CAST(id_evento AS STRING) AS id_evento,
+                        CAST(tipo AS STRING) AS tipo,
+                        CAST(bairro AS STRING) AS bairro,
+                        CAST(descricao AS STRING) AS descricao,
+                        CAST(status AS STRING) AS status,
+                        CAST(data_inicio AS STRING) AS data_inicio,
+                        SAFE_CAST(latitude AS FLOAT64) AS latitude,
+                        SAFE_CAST(longitude AS FLOAT64) AS longitude
+                      FROM `datario.adm_cor_comando.ocorrencias`
+                      ORDER BY data_inicio DESC
+                      LIMIT 200
+                  """
+                  for i, row in enumerate(client.query(query).result()):
+                      itens.append({
+                          "id_evento": row.id_evento or f"COR-{i}",
+                          "tipo": row.tipo or "Ocorrencia viaria",
+                          "bairro": row.bairro or "Rio de Janeiro",
+                          "descricao": row.descricao or "Via nao informada",
+                          "status": row.status or "ABERTA",
+                          "data_inicio": row.data_inicio or "",
+                          "latitude": float(row.latitude) if row.latitude is not None else -22.8759,
+                          "longitude": float(row.longitude) if row.longitude is not None else -43.4658,
+                      })
+              except Exception as exc:
+                  erro = str(exc)
+              finally:
+                  if os.path.exists(cred_path):
+                      os.remove(cred_path)
+
+          saida = {
+              "atualizado_em": datetime.now(timezone.utc).isoformat(),
+              "fonte": "bigquery://datario.adm_cor_comando.ocorrencias",
+              "erro": erro,
+              "data": itens,
+          }
+          with open("site/ocorrencias.json", "w", encoding="utf-8") as arq:
+              json.dump(saida, arq, ensure_ascii=False, indent=2)
+
+          html = r'''<!DOCTYPE html>
+          <html lang="pt-BR">
+          <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <meta name="theme-color" content="#0B3C5D">
+            <title>Painel COR Bairro</title>
+            <link rel="stylesheet" href="https://unpkg.com">
+            <script src="https://unpkg.com"></script>
+            <style>
+              * { box-sizing: border-box; }
+              body { margin: 0; font-family: system-ui, sans-serif; background: #f3f5f8; color: #152232; padding: 12px; }
+              h1 { font-size: 1.2rem; margin: 0 0 8px; }
+              .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; }
+              .chip { border: 1px solid #9ab; background: #fff; color: #152232; border-radius: 18px; padding: 6px 12px; white-space: nowrap; }
+              .chip.ativo { background: #0B3C5D; color: #fff; border-color: #0B3C5D; }
+              .grade-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 8px 0; }
+              .grade-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
+              button, a.btn { border: 1px solid #0B3C5D; background: #fff; color: #0B3C5D; border-radius: 10px; padding: 9px 6px; font-size: 0.85rem; text-align: center; text-decoration: none; font-weight: 600; cursor: pointer; }
+              .primario { background: #0B3C5D; color: #fff; }
+              #mapa { height: 230px; border-radius: 12px; margin: 8px 0; border: 1px solid #cbd5e1; }
+              .aviso { font-size: 0.78rem; color: #475569; margin: 6px 0; }
+              .card { background: #fff; border-radius: 10px; padding: 10px; margin-bottom: 8px; border: 1px solid #dbe2ea; }
+              dialog { width: min(94vw, 460px); border: none; border-radius: 14px; padding: 14px; box-shadow: 0 12px 32px rgba(0,0,0,0.28); }
+              dialog::backdrop { background: rgba(0,0,0,0.45); }
+              dialog p { margin: 4px 0; font-size: 0.9rem; }
+            </style>
+          </head>
+          <body>
+            <h1 id="titulo">Painel COR - Bangu</h1>
+            <div class="chips" id="chips"></div>
+            <div class="grade-2">
+              <button id="btnMapa" type="button">Ocultar mapa</button>
+              <button id="btnEventos" class="primario" type="button">Eventos (0)</button>
+            </div>
+            <div class="grade-3">
+              <button id="btnFav" type="button">Favoritar</button>
+              <button id="btnAlerta" type="button">Alerta: OFF</button>
+              <button id="btnAtualizar" type="button">Atualizar</button>
+            </div>
+            <div class="grade-3">
+              <a id="btnCor" class="btn primario" href="#">COR.Rio</a>
+              <button id="btnReservar" type="button">Reservar</button>
+              <a class="btn" href="tel:1746">1746</a>
+            </div>
+            <div id="mapa"></div>
+            <p class="aviso">Retencao: ate 30 dias (reserva de 10 dias corridos via imagens.rio@prefeitura.rio ou Central 1746 mediante BO e oficio).</p>
+            <p class="aviso" id="statusDados"></p>
+            <div id="lista"></div>
+            <dialog id="janelaEventos">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+                <strong id="janelaTitulo">Eventos</strong>
+                <button id="btnFecharJanela" type="button">Fechar</button>
+              </div>
+              <div id="janelaCorpo"></div>
+            </dialog>
+            <script>
+              const BAIRROS = [
+                { nome: "Bangu", lat: -22.8759, lon: -43.4658 },
+                { nome: "Campo Grande", lat: -22.9035, lon: -43.5591 },
+                { nome: "Realengo", lat: -22.8774, lon: -43.4317 },
+                { nome: "Centro", lat: -22.9068, lon: -43.1729 },
+                { nome: "Barra da Tijuca", lat: -23.0004, lon: -43.3659 },
+                { nome: "Tijuca", lat: -22.9249, lon: -43.2325 },
+                { nome: "Copacabana", lat: -22.9711, lon: -43.1825 }
+              ];
+              const COR_FALLBACK = encodeURIComponent("https://google.com");
+              const COR_INTENT = "intent://#Intent;package=bugarin.t.comando;scheme=android-app;S.browser_fallback_url=" + COR_FALLBACK + ";end";
+              document.getElementById("btnCor").href = COR_INTENT;
+
+              let bairroAtual = "Bangu";
+              let favoritos = JSON.parse(localStorage.getItem("cor_favs") || '["Bangu","Centro"]');
+              let alertas = JSON.parse(localStorage.getItem("cor_alertas") || '{"Bangu":true}');
+              let filtradas = [];
+
+              const mapa = L.map("mapa").setView([-22.8759, -43.4658], 13);
+              L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "OpenStreetMap" }).addTo(mapa);
+              const camada = L.layerGroup().addTo(mapa);
+
+              function esc(t) {
+                return String(t || "").replace(/[&<>"']/g, s => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[s]));
+              }
+
+              function mailtoReserva(bairro, via, dataHora) {
+                const assunto = encodeURIComponent("Solicitacao de reserva de imagens - " + bairro);
+                const corpo = encodeURIComponent(
+                  "Solicito a reserva de imagens de camera publica:\n\n" +
+                  "- Bairro: " + bairro + "\n" +
+                  "- Via / Referencia: " + via + "\n" +
+                  "- Data e horario: " + dataHora + "\n" +
+                  "- Numero do BO: [preencher]\n" +
+                  "- Orgao / Oficio: [preencher]\n" +
+                  "- Nome e telefone: [preencher]\n\n" +
+                  "Prazo de retencao: ate 30 dias (reserva de 10 dias corridos mediante BO e oficio)."
+                );
+                return "mailto:imagens.rio@prefeitura.rio?subject=" + assunto + "&body=" + corpo;
+              }
+
+              function renderControles() {
+                document.getElementById("titulo").textContent = "Painel COR - " + bairroAtual;
+                document.getElementById("btnFav").textContent = favoritos.includes(bairroAtual) ? "Favorito *" : "Favoritar";
+                document.getElementById("btnAlerta").textContent = alertas[bairroAtual] ? "Alerta: ON" : "Alerta: OFF";
+                const chips = document.getElementById("chips");
+                chips.innerHTML = "";
+                BAIRROS.forEach(b => {
+sions:
   contents: write
 
 jobs:
