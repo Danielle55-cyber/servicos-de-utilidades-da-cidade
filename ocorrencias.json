@@ -1,5 +1,5 @@
 {
-  "atualizado_em": "2026-12-17T11:27:59.894844+00:00",
+  "atualizado_em": "2026-12-17T12:04:14.625294+00:00",
   "fonte": "bigquery://datario.adm_cor_comando.ocorrencias",
   "erro": "Secret GCP_SA_KEY ainda nao configurado para consultar datario.adm_cor_comando.ocorrencias.",
   "data": []
