@@ -11,61 +11,72 @@ permissions:
 jobs:
   publicar-json:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Coletar dados e gerar JSON estatico
+      - name: Instalar cliente BigQuery (quando GCP_SA_KEY existir)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        run: python3 -m pip install --quiet google-cloud-bigquery
+
+      - name: Consultar datario.adm_cor_comando.ocorrencias e gerar JSON
+        env:
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
         run: |
           mkdir -p site
           python3 - <<'PY'
           import json
-          import urllib.request
+          import os
           from datetime import datetime, timezone
 
-          url = "https://dados.rio"
           itens = []
           erro = None
+          chave_json = os.environ.get("GCP_SA_KEY", "").strip()
 
-          try:
-              req = urllib.request.Request(
-                  url,
-                  headers={
-                      "Accept": "application/json",
-                      "User-Agent": "PainelCorBairro/1.0",
-                  },
-              )
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  bruto = json.loads(resp.read().decode("utf-8"))
+          if not chave_json:
+              erro = "Secret GCP_SA_KEY ainda nao configurado para consultar datario.adm_cor_comando.ocorrencias."
+          else:
+              cred_path = "/tmp/gcp_sa_key.json"
+              try:
+                  with open(cred_path, "w", encoding="utf-8") as cred_file:
+                      cred_file.write(chave_json)
+                  os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = cred_path
 
-              if isinstance(bruto, list):
-                  lista = bruto
-              elif isinstance(bruto, dict):
-                  lista = (
-                      bruto.get("data")
-                      or bruto.get("items")
-                      or bruto.get("ocorrencias")
-                      or []
-                  )
-              else:
-                  lista = []
+                  from google.cloud import bigquery
 
-              for i, item in enumerate(lista):
-                  if not isinstance(item, dict):
-                      continue
-                  itens.append({
-                      "id_evento": str(item.get("id_evento") or item.get("id") or f"COR-{i}"),
-                      "tipo": str(item.get("tipo") or item.get("titulo") or "Ocorrencia viaria"),
-                      "bairro": str(item.get("bairro") or "Rio de Janeiro"),
-                      "descricao": str(item.get("descricao") or item.get("logradouro") or "Via nao informada"),
-                      "status": str(item.get("status") or "ABERTA"),
-                      "data_inicio": str(item.get("data_inicio") or ""),
-                      "latitude": float(item.get("latitude") or -22.8759),
-                      "longitude": float(item.get("longitude") or -43.4658),
-                  })
-          except Exception as exc:
-              erro = str(exc)
+                  client = bigquery.Client()
+                  query = """
+                      SELECT
+                        CAST(id_evento AS STRING) AS id_evento,
+                        CAST(tipo AS STRING) AS tipo,
+                        CAST(bairro AS STRING) AS bairro,
+                        CAST(descricao AS STRING) AS descricao,
+                        CAST(status AS STRING) AS status,
+                        CAST(data_inicio AS STRING) AS data_inicio,
+                        SAFE_CAST(latitude AS FLOAT64) AS latitude,
+                        SAFE_CAST(longitude AS FLOAT64) AS longitude
+                      FROM `datario.adm_cor_comando.ocorrencias`
+                      ORDER BY data_inicio DESC
+                      LIMIT 200
+                  """
+                  for i, row in enumerate(client.query(query).result()):
+                      itens.append({
+                          "id_evento": row.id_evento or f"COR-{i}",
+                          "tipo": row.tipo or "Ocorrencia viaria",
+                          "bairro": row.bairro or "Rio de Janeiro",
+                          "descricao": row.descricao or "Via nao informada",
+                          "status": row.status or "ABERTA",
+                          "data_inicio": row.data_inicio or "",
+                          "latitude": float(row.latitude) if row.latitude is not None else -22.8759,
+                          "longitude": float(row.longitude) if row.longitude is not None else -43.4658,
+                      })
+              except Exception as exc:
+                  erro = str(exc)
+              finally:
+                  if os.path.exists(cred_path):
+                      os.remove(cred_path)
 
           saida = {
               "atualizado_em": datetime.now(timezone.utc).isoformat(),
-              "fonte": url,
+              "fonte": "bigquery://datario.adm_cor_comando.ocorrencias",
               "erro": erro,
               "data": itens,
           }

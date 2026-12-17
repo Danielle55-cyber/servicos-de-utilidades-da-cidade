@@ -6,11 +6,12 @@ Aplicativo Android simples para consultar ocorrências, visualizar pontos no map
 
 O workflow `Atualizar Ocorrencias DATA.RIO` publica `ocorrencias.json` na branch `gh-pages` a cada 30 minutos. Em **Settings → Pages**, selecione **Deploy from a branch**, branch `gh-pages` e pasta `/(root)`.
 
+Configure o secret `GCP_SA_KEY` em **Settings → Secrets and variables → Actions** com o JSON da conta de serviço que tenha acesso de leitura à tabela pública `datario.adm_cor_comando.ocorrencias`. Enquanto o secret não estiver configurado, o workflow publica um JSON válido com um aviso e a lista vazia.
+
 O app consulta:
 
 `https://danielle55-cyber.github.io/servicos-de-utilidades-da-cidade/ocorrencias.json`
 
-O workflow de coleta está configurado com `https://dados.rio`; confirme que esse endereço retorna JSON de ocorrências no formato esperado ou substitua-o pelo endpoint oficial antes de depender da atualização automática.
 
 ## APK
 

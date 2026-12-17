@@ -14,7 +14,10 @@ object AcoesExternas {
 
     fun abrirAppCorRio(context: Context) {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(PACOTE_COR)
-        val destino = launchIntent ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://google.com"))
+        val destino = launchIntent ?: Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://play.google.com/store/apps/details?id=bugarin.t.comando")
+        )
         destino.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(destino)
     }
