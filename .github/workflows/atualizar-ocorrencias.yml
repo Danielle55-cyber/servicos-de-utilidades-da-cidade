@@ -1,0 +1,81 @@
+name: Atualizar Ocorrencias DATA.RIO
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publicar-json:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Coletar dados e gerar JSON estatico
+        run: |
+          mkdir -p site
+          python3 - <<'PY'
+          import json
+          import urllib.request
+          from datetime import datetime, timezone
+
+          url = "https://dados.rio"
+          itens = []
+          erro = None
+
+          try:
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Accept": "application/json",
+                      "User-Agent": "PainelCorBairro/1.0",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  bruto = json.loads(resp.read().decode("utf-8"))
+
+              if isinstance(bruto, list):
+                  lista = bruto
+              elif isinstance(bruto, dict):
+                  lista = (
+                      bruto.get("data")
+                      or bruto.get("items")
+                      or bruto.get("ocorrencias")
+                      or []
+                  )
+              else:
+                  lista = []
+
+              for i, item in enumerate(lista):
+                  if not isinstance(item, dict):
+                      continue
+                  itens.append({
+                      "id_evento": str(item.get("id_evento") or item.get("id") or f"COR-{i}"),
+                      "tipo": str(item.get("tipo") or item.get("titulo") or "Ocorrencia viaria"),
+                      "bairro": str(item.get("bairro") or "Rio de Janeiro"),
+                      "descricao": str(item.get("descricao") or item.get("logradouro") or "Via nao informada"),
+                      "status": str(item.get("status") or "ABERTA"),
+                      "data_inicio": str(item.get("data_inicio") or ""),
+                      "latitude": float(item.get("latitude") or -22.8759),
+                      "longitude": float(item.get("longitude") or -43.4658),
+                  })
+          except Exception as exc:
+              erro = str(exc)
+
+          saida = {
+              "atualizado_em": datetime.now(timezone.utc).isoformat(),
+              "fonte": url,
+              "erro": erro,
+              "data": itens,
+          }
+          with open("site/ocorrencias.json", "w", encoding="utf-8") as arq:
+              json.dump(saida, arq, ensure_ascii=False, indent=2)
+          PY
+
+      - name: Publicar na branch gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site
+          publish_branch: gh-pages
