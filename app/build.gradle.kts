@@ -8,6 +8,11 @@ android {
     namespace = "br.rio.painelcor"
     compileSdk = 35
 
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
     defaultConfig {
         applicationId = "br.rio.painelcor"
         minSdk = 24
@@ -20,6 +25,10 @@ android {
         release {
             isMinifyEnabled = false
         }
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
     }
 }
 
