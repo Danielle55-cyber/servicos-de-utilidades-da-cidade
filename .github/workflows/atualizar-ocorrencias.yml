@@ -13,8 +13,13 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Baixar codigo do repositorio
+        uses: actions/checkout@v4
+
       - name: Instalar cliente BigQuery (quando GCP_SA_KEY existir)
-        if: ${{ secrets.GCP_SA_KEY != '' }}
+        if: ${{ env.GCP_SA_KEY != '' }}
+        env:
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
         run: python3 -m pip install --quiet google-cloud-bigquery
 
       - name: Gerar ocorrencias.json e index.html
@@ -85,8 +90,8 @@ jobs:
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <title>Painel COR Bairro</title>
-            <link rel="stylesheet" href="https://unpkg.com">
-            <script src="https://unpkg.com"></script>
+            <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+            <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
             <style>
               body{margin:0;padding:12px;font-family:system-ui,sans-serif;background:#f3f5f8;color:#152232}
               .row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
@@ -126,7 +131,7 @@ jobs:
             </dialog>
             <script>
               const B=[["Bangu",-22.8759,-43.4658],["Campo Grande",-22.9035,-43.5591],["Realengo",-22.8774,-43.4317],["Centro",-22.9068,-43.1729],["Tijuca",-22.9249,-43.2325]];
-              const COR="intent://#Intent;package=bugarin.t.comando;scheme=android-app;S.browser_fallback_url="+encodeURIComponent("https://google.com")+";end";
+              const COR="intent://#Intent;package=bugarin.t.comando;scheme=android-app;S.browser_fallback_url="+encodeURIComponent("https://play.google.com/store/apps/details?id=bugarin.t.comando")+";end";
               bCor.href=COR;
               let atual="Bangu",favs=JSON.parse(localStorage.cor_favs||'["Bangu"]'),als=JSON.parse(localStorage.cor_als||'{"Bangu":true}'),ev=[];
               const map=L.map("mapa").setView([-22.8759,-43.4658],13);
@@ -177,3 +182,12 @@ jobs:
           </body>
           </html>'''
           with open("site/index.html", "w", encoding="utf-8") as f:
+              f.write(html)
+          PY
+
+      - name: Publicar na branch gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site
+          publish_branch: gh-pages
