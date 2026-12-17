@@ -14,8 +14,12 @@ jobs:
 
     steps:
       - name: Instalar cliente BigQuery (quando GCP_SA_KEY existir)
-        if: ${{ secrets.GCP_SA_KEY != '' }}
-        run: python3 -m pip install --quiet google-cloud-bigquery
+        env:
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: |
+          if [ -n "$GCP_SA_KEY" ]; then
+            python3 -m pip install --quiet google-cloud-bigquery
+          fi
 
       - name: Consultar datario.adm_cor_comando.ocorrencias e gerar JSON
         env:
