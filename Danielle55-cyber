@@ -1,0 +1,179 @@
+name: Atualizar Ocorrencias DATA.RIO
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publicar-json:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Instalar cliente BigQuery (quando GCP_SA_KEY existir)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        run: python3 -m pip install --quiet google-cloud-bigquery
+
+      - name: Gerar ocorrencias.json e index.html
+        env:
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: |
+          mkdir -p site
+          python3 - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+
+          itens = []
+          erro = None
+          chave = os.environ.get("GCP_SA_KEY", "").strip()
+
+          if not chave:
+              erro = "Secret GCP_SA_KEY ainda nao configurado."
+          else:
+              cred = "/tmp/gcp_sa_key.json"
+              try:
+                  with open(cred, "w", encoding="utf-8") as f:
+                      f.write(chave)
+                  os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = cred
+                  from google.cloud import bigquery
+                  client = bigquery.Client()
+                  sql = """
+                    SELECT
+                      CAST(id_evento AS STRING) AS id_evento,
+                      CAST(tipo AS STRING) AS tipo,
+                      CAST(bairro AS STRING) AS bairro,
+                      CAST(descricao AS STRING) AS descricao,
+                      CAST(status AS STRING) AS status,
+                      CAST(data_inicio AS STRING) AS data_inicio,
+                      SAFE_CAST(latitude AS FLOAT64) AS latitude,
+                      SAFE_CAST(longitude AS FLOAT64) AS longitude
+                    FROM `datario.adm_cor_comando.ocorrencias`
+                    ORDER BY data_inicio DESC
+                    LIMIT 200
+                  """
+                  for i, r in enumerate(client.query(sql).result()):
+                      itens.append({
+                          "id_evento": r.id_evento or f"COR-{i}",
+                          "tipo": r.tipo or "Ocorrencia viaria",
+                          "bairro": r.bairro or "Rio de Janeiro",
+                          "descricao": r.descricao or "Via nao informada",
+                          "status": r.status or "ABERTA",
+                          "data_inicio": r.data_inicio or "",
+                          "latitude": float(r.latitude) if r.latitude is not None else -22.8759,
+                          "longitude": float(r.longitude) if r.longitude is not None else -43.4658,
+                      })
+              except Exception as exc:
+                  erro = str(exc)
+              finally:
+                  if os.path.exists(cred):
+                      os.remove(cred)
+
+          with open("site/ocorrencias.json", "w", encoding="utf-8") as f:
+              json.dump({
+                  "atualizado_em": datetime.now(timezone.utc).isoformat(),
+                  "erro": erro,
+                  "data": itens,
+              }, f, ensure_ascii=False, indent=2)
+
+          html = r'''<!DOCTYPE html>
+          <html lang="pt-BR">
+          <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>Painel COR Bairro</title>
+            <link rel="stylesheet" href="https://unpkg.com">
+            <script src="https://unpkg.com"></script>
+            <style>
+              body{margin:0;padding:12px;font-family:system-ui,sans-serif;background:#f3f5f8;color:#152232}
+              .row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+              button,a.btn{flex:1;min-width:90px;padding:9px 6px;border-radius:10px;border:1px solid #0B3C5D;background:#fff;color:#0B3C5D;text-align:center;text-decoration:none;font-weight:600}
+              .pri{background:#0B3C5D;color:#fff}
+              #mapa{height:220px;border-radius:10px;margin:8px 0}
+              .card{background:#fff;padding:10px;border-radius:10px;margin:6px 0;border:1px solid #dbe2ea}
+              dialog{width:92vw;max-width:440px;border:none;border-radius:12px;padding:14px}
+            </style>
+          </head>
+          <body>
+            <h3 id="tit" style="margin:0 0 6px">Painel COR - Bangu</h3>
+            <div class="row" id="chips"></div>
+            <div class="row">
+              <button id="bMapa" type="button">Ocultar mapa</button>
+              <button id="bEv" class="pri" type="button">Eventos (0)</button>
+            </div>
+            <div class="row">
+              <button id="bFav" type="button">Favoritar</button>
+              <button id="bAl" type="button">Alerta: OFF</button>
+              <button id="bAtu" type="button">Atualizar</button>
+            </div>
+            <div class="row">
+              <a id="bCor" class="btn pri" href="#">COR.Rio</a>
+              <button id="bRes" type="button">Reservar</button>
+              <a class="btn" href="tel:1746">1746</a>
+            </div>
+            <div id="mapa"></div>
+            <small id="msg"></small>
+            <div id="lista"></div>
+            <dialog id="dlg">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <strong id="dTit">Eventos</strong>
+                <button id="dFechar" type="button" style="flex:0">Fechar</button>
+              </div>
+              <div id="dCorpo"></div>
+            </dialog>
+            <script>
+              const B=[["Bangu",-22.8759,-43.4658],["Campo Grande",-22.9035,-43.5591],["Realengo",-22.8774,-43.4317],["Centro",-22.9068,-43.1729],["Tijuca",-22.9249,-43.2325]];
+              const COR="intent://#Intent;package=bugarin.t.comando;scheme=android-app;S.browser_fallback_url="+encodeURIComponent("https://google.com")+";end";
+              bCor.href=COR;
+              let atual="Bangu",favs=JSON.parse(localStorage.cor_favs||'["Bangu"]'),als=JSON.parse(localStorage.cor_als||'{"Bangu":true}'),ev=[];
+              const map=L.map("mapa").setView([-22.8759,-43.4658],13);
+              L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(map);
+              const grp=L.layerGroup().addTo(map);
+              const mail=(b,v,d)=>"mailto:imagens.rio@prefeitura.rio?subject="+encodeURIComponent("Reserva de imagens - "+b)+"&body="+encodeURIComponent("Bairro: "+b+"\nVia: "+v+"\nData/Hora: "+d+"\nBO: [preencher]\nOficio: [preencher]\nRetencao: ate 30 dias (reserva de 10 dias corridos com BO e oficio).");
+              function ui(){
+                tit.textContent="Painel COR - "+atual;
+                bFav.textContent=favs.includes(atual)?"Favorito *":"Favoritar";
+                bAl.textContent=als[atual]?"Alerta: ON":"Alerta: OFF";
+                chips.innerHTML="";
+                B.forEach(x=>{const bt=document.createElement("button");bt.type="button";bt.className=x[0]===atual?"pri":"";bt.textContent=(favs.includes(x[0])?"* ":"")+x[0];bt.onclick=()=>{atual=x[0];load()};chips.appendChild(bt)});
+              }
+              function ver(o){
+                dTit.textContent=o.tipo;
+                dCorpo.innerHTML="<p><b>ID:</b> "+o.id_evento+"<br><b>Status:</b> "+o.status+"<br><b>Via:</b> "+o.descricao+"<br><b>Data:</b> "+(o.data_inicio||"-")+"</p><div class='row'><a class='btn pri' href='"+COR+"'>COR.Rio</a><a class='btn' href='"+mail(o.bairro,o.descricao,o.data_inicio||"Informar")+"'>Reservar</a><a class='btn' href='tel:1746'>1746</a></div>";
+                if(!dlg.open)dlg.showModal();
+              }
+              async function load(){
+                ui();
+                const c=B.find(x=>x[0]===atual)||B[0];
+                map.setView([c[1],c[2]],13);grp.clearLayers();
+                try{
+                  const j=await (await fetch("./ocorrencias.json?t="+Date.now())).json();
+                  const t=atual.toLowerCase();
+                  ev=(j.data||[]).filter(o=>(o.bairro+o.descricao).toLowerCase().includes(t));
+                  bEv.textContent="Eventos ("+ev.length+")";
+                  msg.textContent=j.erro||("Atualizado: "+(j.atualizado_em||""));
+                  lista.innerHTML="";
+                  ev.forEach(o=>{
+                    L.marker([o.latitude,o.longitude]).addTo(grp).bindPopup(o.tipo);
+                    const d=document.createElement("div");d.className="card";
+                    d.innerHTML="<b>"+o.tipo+"</b><br>"+o.descricao+"<br>";
+                    const bt=document.createElement("button");bt.type="button";bt.textContent="Abrir na janela";bt.onclick=()=>ver(o);
+                    d.appendChild(bt);lista.appendChild(d);
+                  });
+                }catch(e){msg.textContent="Erro ao ler ocorrencias.json";}
+              }
+              bMapa.onclick=()=>{const h=mapa.style.display==="none";mapa.style.display=h?"block":"none";bMapa.textContent=h?"Ocultar mapa":"Mostrar mapa";if(h)map.invalidateSize()};
+              bEv.onclick=()=>{dTit.textContent="Eventos em "+atual;dCorpo.innerHTML=ev.length?"":"<p>Sem eventos carregados.</p>";ev.forEach(o=>{const bt=document.createElement("button");bt.type="button";bt.style.width="100%";bt.style.margin="4px 0";bt.textContent=o.tipo+" - "+o.descricao;bt.onclick=()=>ver(o);dCorpo.appendChild(bt)});if(!dlg.open)dlg.showModal()};
+              dFechar.onclick=()=>dlg.close();
+              bFav.onclick=()=>{favs=favs.includes(atual)?favs.filter(x=>x!==atual):[...favs,atual];localStorage.cor_favs=JSON.stringify(favs);ui()};
+              bAl.onclick=()=>{als[atual]=!als[atual];localStorage.cor_als=JSON.stringify(als);ui()};
+              bAtu.onclick=load;
+              bRes.onclick=()=>{const o=ev[0];location.href=mail(atual,o?o.descricao:atual,o&&o.data_inicio?o.data_inicio:"Informar")};
+              load();
+            </script>
+          </body>
+          </html>'''
+          with open("site/index.html", "w", encoding="utf-8") as f:
